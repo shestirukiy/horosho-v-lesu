@@ -128,7 +128,129 @@ function getDirIcon(val: string): string {
   return './dir_equal.png';
 }
 
-// App State
+// App State & Persistent Storage Keys
+const CACHE_STATS_KEY = 'horosho_cached_stats';
+const OFFLINE_QUEUE_KEY = 'horosho_offline_queue';
+
+export interface OfflineMutation {
+  id: string;
+  category: string;
+  partner: string;
+  value: number | string;
+  timestamp: number;
+}
+
+const DEFAULT_INITIAL_STATS: CoupleStats = {
+  "Секс": { "Артем": 7, "Ирина": 5 },
+  "Секс пожелания": { "Артем": "", "Ирина": "" },
+  "Общение": { "Артем": 8, "Ирина": 8 },
+  "Общение пожелания": { "Артем": "", "Ирина": "" },
+  "Быт": { "Артем": 7, "Ирина": 7 },
+  "Быт пожелания": { "Артем": "", "Ирина": "" },
+  "Цвет": { "Артем": "#000000", "Ирина": "#000000" },
+  "Секс динамика": { "Артем": "(=)", "Ирина": "(=)" },
+  "Общение динамика": { "Артем": "(=)", "Ирина": "(=)" },
+  "Быт динамика": { "Артем": "(=)", "Ирина": "(=)" },
+};
+
+function loadCachedStats(): CoupleStats {
+  try {
+    const raw = localStorage.getItem(CACHE_STATS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && parsed["Секс"]) {
+        return parsed;
+      }
+    }
+  } catch (e) {
+    console.error('Failed to load cached stats from storage', e);
+  }
+  return DEFAULT_INITIAL_STATS;
+}
+
+function saveCachedStatsToStorage(stats: CoupleStats | null) {
+  if (!stats) return;
+  try {
+    localStorage.setItem(CACHE_STATS_KEY, JSON.stringify(stats));
+  } catch (e) {
+    console.error('Failed to persist cached stats', e);
+  }
+}
+
+function getOfflineQueue(): OfflineMutation[] {
+  try {
+    const raw = localStorage.getItem(OFFLINE_QUEUE_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function saveOfflineQueue(queue: OfflineMutation[]) {
+  try {
+    localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
+  } catch (e) {
+    console.error('Failed to save offline queue', e);
+  }
+}
+
+function enqueueMutation(category: string, partner: string, value: number | string) {
+  const queue = getOfflineQueue();
+  const existingIdx = queue.findIndex((item) => item.category === category && item.partner === partner);
+  const mutation: OfflineMutation = {
+    id: `${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+    category,
+    partner,
+    value,
+    timestamp: Date.now(),
+  };
+
+  if (existingIdx >= 0) {
+    queue[existingIdx] = mutation;
+  } else {
+    queue.push(mutation);
+  }
+  saveOfflineQueue(queue);
+}
+
+let isFlushingQueue = false;
+
+async function triggerFlushOfflineQueue(): Promise<boolean> {
+  if (isFlushingQueue) return false;
+  const queue = getOfflineQueue();
+  if (queue.length === 0) return true;
+
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    setSyncState(`В очереди: ${queue.length} (офлайн)`, 'offline');
+    return false;
+  }
+
+  isFlushingQueue = true;
+  setSyncState(`Отправка очереди (${queue.length})...`, 'syncing');
+
+  while (queue.length > 0) {
+    const item = queue[0];
+    try {
+      const success = await updateStat(item.category, item.partner, item.value);
+      if (success) {
+        queue.shift();
+        saveOfflineQueue(queue);
+      } else {
+        throw new Error('Server returned non-OK');
+      }
+    } catch (err) {
+      console.warn('Offline sync paused (network unavailable):', err);
+      setSyncState(`В очереди: ${queue.length} (офлайн)`, 'offline');
+      isFlushingQueue = false;
+      return false;
+    }
+  }
+
+  isFlushingQueue = false;
+  setSyncState('Синхронизировано');
+  return true;
+}
+
 let cachedStats: CoupleStats | null = null;
 let activeCommentTarget: { partner: Partner; category: Category } | null = null;
 
@@ -317,12 +439,14 @@ function handleAvatarTap(partner: Partner) {
   }
 }
 
-function setSyncState(text: string, state: 'ok' | 'syncing' | 'error' = 'ok') {
+function setSyncState(text: string, state: 'ok' | 'syncing' | 'error' | 'offline' = 'ok') {
   syncStatusMsg.textContent = text;
   if (state === 'syncing') {
     syncBulb.style.backgroundColor = '#f1c40f';
   } else if (state === 'error') {
     syncBulb.style.backgroundColor = '#e74c3c';
+  } else if (state === 'offline') {
+    syncBulb.style.backgroundColor = '#e67e22';
   } else {
     syncBulb.style.backgroundColor = '#2ecc71';
   }
@@ -389,18 +513,39 @@ async function refreshData() {
     duration: 800,
     iterations: Infinity,
   });
+
+  // Flush any pending mutations first
+  const hasPending = getOfflineQueue().length > 0;
+  if (hasPending) {
+    await triggerFlushOfflineQueue();
+  }
+
   setSyncState('Загрузка из Google Docs...', 'syncing');
 
   try {
     const stats = await fetchStats();
     cachedStats = stats;
+    saveCachedStatsToStorage(stats);
     renderAll();
     checkAbsenceAlert(stats);
     syncStatsToNativeWidget(stats);
-    setSyncState('Синхронизировано');
+    if (getOfflineQueue().length === 0) {
+      setSyncState('Синхронизировано');
+    }
   } catch (err: any) {
-    console.error(err);
-    setSyncState('Ошибка сети', 'error');
+    console.warn('Network error during fetchStats, using cached values:', err);
+    if (!cachedStats) {
+      cachedStats = loadCachedStats();
+    }
+    renderAll();
+    syncStatsToNativeWidget(cachedStats);
+
+    const queueLen = getOfflineQueue().length;
+    if (queueLen > 0) {
+      setSyncState(`В очереди: ${queueLen} (офлайн)`, 'offline');
+    } else {
+      setSyncState('Офлайн (локальные данные)', 'offline');
+    }
   } finally {
     refreshIcon.getAnimations().forEach((a) => a.cancel());
   }
@@ -408,7 +553,9 @@ async function refreshData() {
 
 // Handle Slider drag/change with permission check
 async function handleSliderChange(partner: Partner, category: Category, newVal: number) {
-  if (!cachedStats) return;
+  if (!cachedStats) {
+    cachedStats = loadCachedStats();
+  }
 
   if (currentUserMode !== 'none' && currentUserMode !== partner) {
     showToast(`🔒 Вы вошли как ${currentUserMode}. Параметры ${partner} доступны только для чтения!`);
@@ -421,7 +568,9 @@ async function handleSliderChange(partner: Partner, category: Category, newVal: 
 
   // Optimistic local update
   (cachedStats[category] as any)[partner] = newVal;
+  saveCachedStatsToStorage(cachedStats);
   syncStatsToNativeWidget(cachedStats);
+
   const numLabel = document.getElementById(`num-${pId}-${cId}`);
   const statusLabel = document.getElementById(`status-text-${pId}-${cId}`);
   if (numLabel) numLabel.textContent = String(newVal);
@@ -431,19 +580,15 @@ async function handleSliderChange(partner: Partner, category: Category, newVal: 
     statusLabel.className = `need-status-label ${cssClass}`;
   }
 
-  setSyncState('Сохранение значения...', 'syncing');
-  try {
-    await updateStat(category, partner, newVal);
-    setSyncState('Синхронизировано');
-  } catch (err) {
-    console.error(err);
-    setSyncState('Ошибка сохранения', 'error');
-  }
+  enqueueMutation(category, partner, newVal);
+  triggerFlushOfflineQueue();
 }
 
 // Handle Direction Cycle with permission check
 async function handleDirectionCycle(partner: Partner, category: Category) {
-  if (!cachedStats) return;
+  if (!cachedStats) {
+    cachedStats = loadCachedStats();
+  }
 
   if (currentUserMode !== 'none' && currentUserMode !== partner) {
     showToast(`🔒 Вы вошли как ${currentUserMode}. Динамика ${partner} доступна только для чтения!`);
@@ -459,18 +604,14 @@ async function handleDirectionCycle(partner: Partner, category: Category) {
   const nextDir = DIRECTIONS[(idx + 1) % DIRECTIONS.length];
 
   (cachedStats[dirKey] as any)[partner] = nextDir;
+  saveCachedStatsToStorage(cachedStats);
   syncStatsToNativeWidget(cachedStats);
+
   const dirImg = document.getElementById(`dir-img-${pId}-${cId}`) as HTMLImageElement;
   if (dirImg) dirImg.src = getDirIcon(nextDir);
 
-  setSyncState('Обновление динамики...', 'syncing');
-  try {
-    await updateStat(dirKey, partner, nextDir);
-    setSyncState('Синхронизировано');
-  } catch (err) {
-    console.error(err);
-    setSyncState('Ошибка сохранения', 'error');
-  }
+  enqueueMutation(dirKey, partner, nextDir);
+  triggerFlushOfflineQueue();
 }
 
 
@@ -510,7 +651,10 @@ function closeCommentModal() {
 }
 
 async function saveComment(text: string) {
-  if (!activeCommentTarget || !cachedStats) return;
+  if (!activeCommentTarget) return;
+  if (!cachedStats) {
+    cachedStats = loadCachedStats();
+  }
 
   const { partner, category } = activeCommentTarget;
   if (currentUserMode !== 'none' && currentUserMode !== partner) {
@@ -520,18 +664,13 @@ async function saveComment(text: string) {
 
   const noteKey = `${category} пожелания` as keyof CoupleStats;
   (cachedStats[noteKey] as any)[partner] = text;
+  saveCachedStatsToStorage(cachedStats);
   syncStatsToNativeWidget(cachedStats);
   closeCommentModal();
   renderAll();
 
-  setSyncState('Сохранение заметки...', 'syncing');
-  try {
-    await updateStat(noteKey, partner, text);
-    setSyncState('Синхронизировано');
-  } catch (err) {
-    console.error(err);
-    setSyncState('Ошибка сохранения', 'error');
-  }
+  enqueueMutation(noteKey, partner, text);
+  triggerFlushOfflineQueue();
 }
 
 // Window Controls (Свернуть / Закрыть / Обновить программу)
@@ -858,6 +997,37 @@ function setupVersionDisplay() {
       (window as any).simulateAbsenceAlert();
     }
   });
+
+  // Offline sync & network event listeners
+  window.addEventListener('online', () => {
+    setSyncState('Сеть появилась, синхронизация...', 'syncing');
+    triggerFlushOfflineQueue().then((flushed) => {
+      if (flushed) {
+        refreshData();
+      }
+    });
+  });
+
+  window.addEventListener('offline', () => {
+    const queueLen = getOfflineQueue().length;
+    if (queueLen > 0) {
+      setSyncState(`В очереди: ${queueLen} (офлайн)`, 'offline');
+    } else {
+      setSyncState('Офлайн (локальные данные)', 'offline');
+    }
+  });
+
+  window.addEventListener('focus', () => {
+    if (typeof navigator !== 'undefined' && navigator.onLine && getOfflineQueue().length > 0) {
+      triggerFlushOfflineQueue();
+    }
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && typeof navigator !== 'undefined' && navigator.onLine && getOfflineQueue().length > 0) {
+      triggerFlushOfflineQueue();
+    }
+  });
 }
 
 // Register Service Worker for seamless background auto-updates
@@ -879,6 +1049,11 @@ if ('serviceWorker' in navigator && window.location.protocol.startsWith('http'))
   }).catch((err) => console.log('SW registration error:', err));
 }
 
-// Start
+// Start: render cached stats immediately for 0-latency offline display
+cachedStats = loadCachedStats();
+renderAll();
+checkAbsenceAlert(cachedStats);
+syncStatsToNativeWidget(cachedStats);
+
 initListeners();
 refreshData();

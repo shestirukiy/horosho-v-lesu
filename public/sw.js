@@ -1,4 +1,4 @@
-const CACHE_NAME = 'horosho-v-lesu-v1.0.3';
+const CACHE_NAME = 'horosho-v-lesu-v1.6.0-offline';
 
 // Install: Cache core assets and immediately activate
 self.addEventListener('install', (event) => {
