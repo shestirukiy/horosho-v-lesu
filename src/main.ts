@@ -32,12 +32,22 @@ const CATEGORY_ID: Record<Category, string> = {
   'Быт': 'dom',
 };
 
-// Word conversion from Unreal StatesTable
+// Word conversion 1-10 (5 color tiers x 2 points)
 function getStateWord(val: number): { text: string; cssClass: string } {
-  if (val >= 9) return { text: 'Отлично', cssClass: 'status-great' };
-  if (val >= 7) return { text: 'Нормально', cssClass: 'status-ok' };
-  if (val >= 4) return { text: 'Так себе', cssClass: 'status-so' };
-  return { text: 'Плохо', cssClass: 'status-bad' };
+  const v = Math.max(1, Math.min(10, Math.round(val)));
+  const labels: Record<number, { text: string; cssClass: string }> = {
+    1: { text: 'Критично', cssClass: 'status-bad' },
+    2: { text: 'Очень плохо', cssClass: 'status-bad' },
+    3: { text: 'Плохо', cssClass: 'status-so' },
+    4: { text: 'Так себе', cssClass: 'status-so' },
+    5: { text: 'Терпимо', cssClass: 'status-ok' },
+    6: { text: 'Нормально', cssClass: 'status-ok' },
+    7: { text: 'Хорошо', cssClass: 'status-good' },
+    8: { text: 'Очень хорошо', cssClass: 'status-good' },
+    9: { text: 'Отлично', cssClass: 'status-great' },
+    10: { text: 'Идеально', cssClass: 'status-great' },
+  };
+  return labels[v] ?? { text: 'Терпимо', cssClass: 'status-ok' };
 }
 
 // Absence & Attention Alert State
@@ -1031,8 +1041,40 @@ function setupVersionDisplay() {
 }
 
 // Register Service Worker for seamless background auto-updates
+let swRegistration: ServiceWorkerRegistration | null = null;
+let isCheckingWebUpdate = false;
+
+async function checkForInstantWebUpdate() {
+  if (isCheckingWebUpdate || !navigator.onLine || !window.location.protocol.startsWith('http')) return;
+  isCheckingWebUpdate = true;
+  try {
+    if (swRegistration) {
+      swRegistration.update().catch(() => {});
+    }
+    const resp = await fetch(`./version.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (!resp.ok) return;
+    const remote = await resp.json();
+    const remoteBuild = Number(remote?.build || 0);
+    const guardKey = `hvl_reloaded_build_${remoteBuild}`;
+    if (remoteBuild > APP_BUILD && !sessionStorage.getItem(guardKey)) {
+      sessionStorage.setItem(guardKey, '1');
+      setSyncState(`Обновление до сб. ${remoteBuild}...`, 'syncing');
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      setTimeout(() => window.location.reload(), 400);
+    }
+  } catch {
+    // Offline or network glitch - ignore silently
+  } finally {
+    isCheckingWebUpdate = false;
+  }
+}
+
 if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
-  navigator.serviceWorker.register('./sw.js').then((registration) => {
+  navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((registration) => {
+    swRegistration = registration;
     // Check for updates
     registration.onupdatefound = () => {
       const installingWorker = registration.installing;
@@ -1041,12 +1083,22 @@ if ('serviceWorker' in navigator && window.location.protocol.startsWith('http'))
           if (installingWorker.state === 'installed' && navigator.serviceWorker.controller) {
             console.log('Доступна новая версия, автообновление...');
             setSyncState('Применение обновления программы...', 'syncing');
-            setTimeout(() => window.location.reload(), 1000);
+            setTimeout(() => window.location.reload(), 600);
           }
         };
       }
     };
   }).catch((err) => console.log('SW registration error:', err));
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      checkForInstantWebUpdate();
+    }
+  });
+  window.addEventListener('focus', () => {
+    checkForInstantWebUpdate();
+  });
+  setTimeout(() => checkForInstantWebUpdate(), 1500);
 }
 
 // Start: render cached stats immediately for 0-latency offline display

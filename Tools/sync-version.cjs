@@ -90,3 +90,24 @@ if (fs.existsSync(indexHtmlPath)) {
   fs.writeFileSync(indexHtmlPath, html, 'utf8');
   console.log(`[Version Sync] Updated index.html`);
 }
+
+// 6. Update public/sw.js CACHE_NAME so every build triggers instant SW update
+const swPath = path.join(rootDir, 'public', 'sw.js');
+if (fs.existsSync(swPath)) {
+  let swContent = fs.readFileSync(swPath, 'utf8');
+  swContent = swContent.replace(
+    /const CACHE_NAME = '[^']+';/,
+    `const CACHE_NAME = 'horosho-v-lesu-v${version}-b${build}';`
+  );
+  fs.writeFileSync(swPath, swContent, 'utf8');
+  console.log(`[Version Sync] Updated public/sw.js (CACHE_NAME = horosho-v-lesu-v${version}-b${build})`);
+}
+
+// 7. Write public/version.json for instant OTA version check on app launch/resume
+const publicVersionPath = path.join(rootDir, 'public', 'version.json');
+fs.writeFileSync(
+  publicVersionPath,
+  JSON.stringify({ version, build, updatedAt: new Date().toISOString() }, null, 2) + '\n',
+  'utf8'
+);
+console.log(`[Version Sync] Updated public/version.json`);

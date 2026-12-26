@@ -1,4 +1,4 @@
-const CACHE_NAME = 'horosho-v-lesu-v1.6.0-offline';
+const CACHE_NAME = 'horosho-v-lesu-v1.6.1-b14';
 
 // Install: Cache core assets and immediately activate
 self.addEventListener('install', (event) => {
@@ -24,8 +24,13 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
 
-  // Skip Google Apps Script from Service Worker cache (always fresh API network)
-  if (url.hostname.includes('script.google.com') || url.hostname.includes('googleusercontent.com')) {
+  // Skip Google Apps Script and version.json from Service Worker cache (always fresh network)
+  if (
+    url.hostname.includes('script.google.com') ||
+    url.hostname.includes('googleusercontent.com') ||
+    url.pathname.endsWith('/version.json') ||
+    url.pathname.endsWith('sw.js')
+  ) {
     return;
   }
 
