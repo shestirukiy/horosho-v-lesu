@@ -1,0 +1,39 @@
+{
+  "configVersion": 1,
+  "attentionMessage": "Никто на меня не обращает внимания...",
+  "attentionDays": 2,
+  "partnerLabels": {
+    "Ирина": "ИРИНА",
+    "Артем": "АРТЁМ"
+  },
+  "colors": {
+    "sex": "#FF4D6D",
+    "comm": "#00D2D3",
+    "dom": "#2ECC71",
+    "track": "#4DFFFFFF",
+    "partnerName": "#FFFFFF",
+    "valueText": "#FFFFFF"
+  },
+  "barStyle": {
+    "width": 200,
+    "height": 14,
+    "colorByScore": false
+  },
+  "avatars": {
+    "irinaUrl": "",
+    "artemUrl": ""
+  },
+  "scoreWords": {
+    "1": "Критично",
+    "2": "Очень плохо",
+    "3": "Плохо",
+    "4": "Так себе",
+    "5": "Терпимо",
+    "6": "Нормально",
+    "7": "Хорошо",
+    "8": "Очень хорошо",
+    "9": "Отлично",
+    "10": "Идеально"
+  },
+  "showScoreWord": false
+}

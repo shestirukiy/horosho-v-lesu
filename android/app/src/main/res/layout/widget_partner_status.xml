@@ -89,7 +89,8 @@
 
                     <TextView
                         android:id="@+id/widget_val_sex"
-                        android:layout_width="18dp"
+                        android:layout_width="wrap_content"
+                        android:minWidth="18dp"
                         android:layout_height="wrap_content"
                         android:text="5"
                         android:textColor="#FFFFFF"
@@ -137,7 +138,8 @@
 
                     <TextView
                         android:id="@+id/widget_val_comm"
-                        android:layout_width="18dp"
+                        android:layout_width="wrap_content"
+                        android:minWidth="18dp"
                         android:layout_height="wrap_content"
                         android:text="8"
                         android:textColor="#FFFFFF"
@@ -184,7 +186,8 @@
 
                     <TextView
                         android:id="@+id/widget_val_dom"
-                        android:layout_width="18dp"
+                        android:layout_width="wrap_content"
+                        android:minWidth="18dp"
                         android:layout_height="wrap_content"
                         android:text="7"
                         android:textColor="#FFFFFF"

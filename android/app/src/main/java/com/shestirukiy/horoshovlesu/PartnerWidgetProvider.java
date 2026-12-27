@@ -110,8 +110,9 @@ public class PartnerWidgetProvider extends AppWidgetProvider {
         }
 
         long now = System.currentTimeMillis();
-        long twoDaysMs = 2L * 24 * 60 * 60 * 1000L; // 48 hours
-        boolean isInactive2Days = (now - lastOpen) >= twoDaysMs;
+        JSONObject cfg = WidgetConfigManager.getCachedConfig(context);
+        long thresholdMs = WidgetConfigManager.getAttentionThresholdMs(cfg);
+        boolean isInactive2Days = (now - lastOpen) >= thresholdMs;
 
         String partner = getTargetPartner(context);
         boolean partnerChanged = prefs.getBoolean("partner_has_changed_since_last_visit_" + partner, false);
@@ -197,6 +198,7 @@ public class PartnerWidgetProvider extends AppWidgetProvider {
 
             String partner = getTargetPartner(context);
             String title = partner;
+            String attentionMsg = WidgetConfigManager.getAttentionMessage(WidgetConfigManager.getCachedConfig(context));
 
             Intent openAppIntent = new Intent(context, MainActivity.class);
             openAppIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -207,17 +209,19 @@ public class PartnerWidgetProvider extends AppWidgetProvider {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
             );
 
-            Bitmap largeAvatar = null;
-            try {
-                int avatarRes = "Артем".equals(partner) ? R.drawable.avatar_artem_card : R.drawable.avatar_irina_card;
-                largeAvatar = BitmapFactory.decodeResource(context.getResources(), avatarRes);
-            } catch (Exception ignored) {}
+            Bitmap largeAvatar = WidgetConfigManager.loadCachedAvatarBitmap(context, partner);
+            if (largeAvatar == null) {
+                try {
+                    int avatarRes = "Артем".equals(partner) ? R.drawable.avatar_artem_card : R.drawable.avatar_irina_card;
+                    largeAvatar = BitmapFactory.decodeResource(context.getResources(), avatarRes);
+                } catch (Exception ignored) {}
+            }
 
             NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.widget_heart)
                 .setContentTitle(title)
-                .setContentText(ATTENTION_MESSAGE)
-                .setStyle(new NotificationCompat.BigTextStyle().bigText(ATTENTION_MESSAGE))
+                .setContentText(attentionMsg)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(attentionMsg))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setAutoCancel(true)
                 .setContentIntent(pendingIntent);
@@ -282,24 +286,39 @@ public class PartnerWidgetProvider extends AppWidgetProvider {
         String commDir = prefs.getString("stat_dir_comm_" + partner, "(=)");
         String domDir = prefs.getString("stat_dir_dom_" + partner, "(=)");
 
-        // Set Partner Info & Large Background Portrait
-        views.setTextViewText(R.id.widget_partner_name, partner.toUpperCase());
+        // Offline-first OTA visual config (falls back to built-in defaults)
+        JSONObject cfg = WidgetConfigManager.getCachedConfig(context);
 
-        if ("Артем".equals(partner)) {
+        // Set Partner Info & Large Background Portrait
+        views.setTextViewText(R.id.widget_partner_name, WidgetConfigManager.getPartnerDisplayName(cfg, partner));
+        views.setTextColor(R.id.widget_partner_name, WidgetConfigManager.getTextColor(cfg, "partnerName", "#FFFFFF"));
+
+        Bitmap cachedAvatar = WidgetConfigManager.loadCachedAvatarBitmap(context, partner);
+        if (cachedAvatar != null) {
+            views.setImageViewBitmap(R.id.widget_bg_photo, cachedAvatar);
+        } else if ("Артем".equals(partner)) {
             views.setImageViewResource(R.id.widget_bg_photo, R.drawable.avatar_artem_card);
         } else {
             views.setImageViewResource(R.id.widget_bg_photo, R.drawable.avatar_irina_card);
         }
 
         // Draw RPG Progress Bars as 100% stable in-memory Bitmaps
-        views.setImageViewBitmap(R.id.widget_pb_sex, createProgressBarBitmap(sexVal, Color.parseColor("#FF4D6D")));
-        views.setTextViewText(R.id.widget_val_sex, String.valueOf(sexVal));
+        int barW = WidgetConfigManager.getBarWidth(cfg);
+        int barH = WidgetConfigManager.getBarHeight(cfg);
+        int trackColor = WidgetConfigManager.getTrackColor(cfg);
+        int valTextColor = WidgetConfigManager.getTextColor(cfg, "valueText", "#FFFFFF");
 
-        views.setImageViewBitmap(R.id.widget_pb_comm, createProgressBarBitmap(commVal, Color.parseColor("#00D2D3")));
-        views.setTextViewText(R.id.widget_val_comm, String.valueOf(commVal));
+        views.setImageViewBitmap(R.id.widget_pb_sex, createProgressBarBitmap(sexVal, WidgetConfigManager.getBarColor(cfg, "sex", sexVal, "#FF4D6D"), trackColor, barW, barH));
+        views.setTextViewText(R.id.widget_val_sex, WidgetConfigManager.formatScoreValue(cfg, sexVal));
+        views.setTextColor(R.id.widget_val_sex, valTextColor);
 
-        views.setImageViewBitmap(R.id.widget_pb_dom, createProgressBarBitmap(domVal, Color.parseColor("#2ECC71")));
-        views.setTextViewText(R.id.widget_val_dom, String.valueOf(domVal));
+        views.setImageViewBitmap(R.id.widget_pb_comm, createProgressBarBitmap(commVal, WidgetConfigManager.getBarColor(cfg, "comm", commVal, "#00D2D3"), trackColor, barW, barH));
+        views.setTextViewText(R.id.widget_val_comm, WidgetConfigManager.formatScoreValue(cfg, commVal));
+        views.setTextColor(R.id.widget_val_comm, valTextColor);
+
+        views.setImageViewBitmap(R.id.widget_pb_dom, createProgressBarBitmap(domVal, WidgetConfigManager.getBarColor(cfg, "dom", domVal, "#2ECC71"), trackColor, barW, barH));
+        views.setTextViewText(R.id.widget_val_dom, WidgetConfigManager.formatScoreValue(cfg, domVal));
+        views.setTextColor(R.id.widget_val_dom, valTextColor);
 
         // Set Direction Icons
         views.setImageViewResource(R.id.widget_dir_sex, getDirDrawable(sexDir));
@@ -310,7 +329,7 @@ public class PartnerWidgetProvider extends AppWidgetProvider {
         boolean showBubble = isAttentionAlertActive(context);
         views.setViewVisibility(R.id.widget_comic_bubble_container, showBubble ? View.VISIBLE : View.GONE);
         if (showBubble) {
-            views.setTextViewText(R.id.widget_comic_bubble_text, ATTENTION_MESSAGE);
+            views.setTextViewText(R.id.widget_comic_bubble_text, WidgetConfigManager.getAttentionMessage(cfg));
         }
 
         // Click on partner name toggles spouse (Artem <-> Irina)
@@ -332,14 +351,12 @@ public class PartnerWidgetProvider extends AppWidgetProvider {
         appWidgetManager.updateAppWidget(appWidgetId, views);
     }
 
-    private static Bitmap createProgressBarBitmap(int value, int fillColor) {
-        int width = 200;
-        int height = 14;
+    private static Bitmap createProgressBarBitmap(int value, int fillColor, int trackColor, int width, int height) {
         Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bitmap);
 
         Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        bgPaint.setColor(Color.parseColor("#4DFFFFFF"));
+        bgPaint.setColor(trackColor);
         float radius = height / 2f;
         canvas.drawRoundRect(new RectF(0, 0, width, height), radius, radius, bgPaint);
 
@@ -435,6 +452,11 @@ public class PartnerWidgetProvider extends AppWidgetProvider {
         try {
             JSONObject json = new JSONObject(jsonStr);
             saveStatsJsonToPrefs(context, json);
+            executor.execute(() -> {
+                if (WidgetConfigManager.syncRemoteConfig(context)) {
+                    updateAllWidgets(context);
+                }
+            });
         } catch (Exception e) {
             e.printStackTrace();
         }
@@ -442,14 +464,20 @@ public class PartnerWidgetProvider extends AppWidgetProvider {
 
     public static void fetchAndRefreshWidgets(Context context) {
         executor.execute(() -> {
+            boolean configChanged = WidgetConfigManager.syncRemoteConfig(context);
+            boolean statsUpdated = false;
             try {
                 String jsonStr = fetchUrlWithRedirects(SCRIPT_URL);
-                if (jsonStr == null || jsonStr.isEmpty()) return;
-
-                JSONObject json = new JSONObject(jsonStr);
-                saveStatsJsonToPrefs(context, json);
+                if (jsonStr != null && !jsonStr.isEmpty()) {
+                    JSONObject json = new JSONObject(jsonStr);
+                    saveStatsJsonToPrefs(context, json);
+                    statsUpdated = true;
+                }
             } catch (Exception e) {
                 e.printStackTrace();
+            }
+            if (configChanged && !statsUpdated) {
+                updateAllWidgets(context);
             }
         });
     }
