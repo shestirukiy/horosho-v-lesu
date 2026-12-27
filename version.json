@@ -1,4 +1,6 @@
 {
   "version": "1.6.1",
-  "build": 16
+  "build": 17,
+  "apkVersion": "1.6.0",
+  "apkBuild": 12
 }

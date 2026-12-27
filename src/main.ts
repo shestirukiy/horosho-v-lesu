@@ -733,30 +733,29 @@ function initWindowControls() {
     closedAppScreen.classList.remove('visible');
   });
 
-  // Обновить программу (Hard reload with cache busting OR APK upgrade download)
-  btnUpdateApp.addEventListener('click', () => {
-    const isCapacitor = !!(window as any).Capacitor;
-    const bridgeVer = (window as any).AndroidNativeBridge?.getApkVersion?.() || (window as any).__NATIVE_APK_VERSION__;
-    const isLatestApk = isApkUpToDate(bridgeVer);
+  // Обновить программу (тихое OTA-обновление веб-части без скачивания APK)
+  btnUpdateApp.addEventListener('click', async () => {
+    setSyncState('Обновление интерфейса...', 'syncing');
+    showToast('🚀 Загружаем свежую версию...', 2500);
+    btnUpdateApp.disabled = true;
 
-    if (isCapacitor && !isLatestApk) {
-      showToast('🌐 Открываем страницу загрузки в браузере...', 3500);
-      const downloadPageUrl = 'https://shestirukiy.github.io/horosho-v-lesu/download.html';
-      
-      const nativeBridge = (window as any).AndroidNativeBridge;
-      if (nativeBridge?.openExternalUrl) {
-        nativeBridge.openExternalUrl(downloadPageUrl);
-      } else {
-        window.open(downloadPageUrl, '_system');
+    try {
+      if (swRegistration) {
+        await swRegistration.update().catch(() => {});
       }
-      return;
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+    } catch {
+      // Ignore cache clear errors
     }
 
-    setSyncState('Обновление интерфейса...', 'syncing');
-    btnUpdateApp.disabled = true;
     setTimeout(() => {
-      window.location.reload();
-    }, 300);
+      const url = new URL(window.location.href);
+      url.searchParams.set('ota', String(Date.now()));
+      window.location.replace(url.toString());
+    }, 250);
   });
 
   const openExternal = (url: string) => {
@@ -918,7 +917,7 @@ function setupVersionDisplay() {
           headerBadge.title = `Установлен актуальный APK ${apkVer} с RPG HUD виджетом`;
         }
         if (footerBadge) {
-          footerBadge.textContent = `${text} • Web v${APP_VERSION}`;
+          footerBadge.textContent = `${text} • Web v${APP_VERSION} (сб. ${APP_BUILD})`;
           footerBadge.style.color = '#2ecc71';
           footerBadge.style.opacity = '0.9';
         }
