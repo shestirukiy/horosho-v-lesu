@@ -1012,7 +1012,9 @@ function setupVersionDisplay() {
     setSyncState('Сеть появилась, синхронизация...', 'syncing');
     triggerFlushOfflineQueue().then((flushed) => {
       if (flushed) {
-        refreshData();
+        refreshData().finally(() => {
+          checkForInstantWebUpdate();
+        });
       }
     });
   });
@@ -1042,6 +1044,74 @@ function setupVersionDisplay() {
 // Register Service Worker for seamless background auto-updates
 let swRegistration: ServiceWorkerRegistration | null = null;
 let isCheckingWebUpdate = false;
+let pendingWebUpdateBuild: number | null = null;
+let pendingUpdateRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let lastUserInteractionAt = 0;
+
+const markUserInteraction = () => {
+  lastUserInteractionAt = Date.now();
+};
+window.addEventListener('pointerdown', markUserInteraction, { passive: true });
+window.addEventListener('input', markUserInteraction, { passive: true });
+window.addEventListener('keydown', markUserInteraction, { passive: true });
+
+function isUserBusyForReload(): boolean {
+  if (commentWidget?.classList.contains('open')) return true;
+  const activeTag = document.activeElement?.tagName;
+  if (activeTag === 'TEXTAREA' || activeTag === 'INPUT') return true;
+  if (isFlushingQueue || getOfflineQueue().length > 0) return true;
+  if (lastUserInteractionAt > 0 && Date.now() - lastUserInteractionAt < 8000) return true;
+  return false;
+}
+
+async function applyPendingWebUpdateIfSafe(isResume = false): Promise<void> {
+  if (!pendingWebUpdateBuild) return;
+  if (isFlushingQueue || getOfflineQueue().length > 0) {
+    if (!pendingUpdateRetryTimer) {
+      pendingUpdateRetryTimer = setTimeout(() => {
+        pendingUpdateRetryTimer = null;
+        applyPendingWebUpdateIfSafe(false);
+      }, 5000);
+    }
+    return;
+  }
+
+  if (!isResume && isUserBusyForReload()) {
+    if (!pendingUpdateRetryTimer) {
+      pendingUpdateRetryTimer = setTimeout(() => {
+        pendingUpdateRetryTimer = null;
+        applyPendingWebUpdateIfSafe(false);
+      }, 5000);
+    }
+    return;
+  }
+
+  const targetBuild = pendingWebUpdateBuild;
+  const guardKey = `hvl_reloaded_build_${targetBuild}`;
+  if (sessionStorage.getItem(guardKey)) {
+    pendingWebUpdateBuild = null;
+    return;
+  }
+
+  sessionStorage.setItem(guardKey, '1');
+  pendingWebUpdateBuild = null;
+  setSyncState(`Обновление до сб. ${targetBuild}...`, 'syncing');
+
+  try {
+    if ('caches' in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    }
+  } catch {
+    // Ignore cache clear errors
+  }
+
+  setTimeout(() => {
+    const url = new URL(window.location.href);
+    url.searchParams.set('ota', String(targetBuild));
+    window.location.replace(url.toString());
+  }, 300);
+}
 
 async function checkForInstantWebUpdate() {
   if (isCheckingWebUpdate || !navigator.onLine || !window.location.protocol.startsWith('http')) return;
@@ -1056,13 +1126,8 @@ async function checkForInstantWebUpdate() {
     const remoteBuild = Number(remote?.build || 0);
     const guardKey = `hvl_reloaded_build_${remoteBuild}`;
     if (remoteBuild > APP_BUILD && !sessionStorage.getItem(guardKey)) {
-      sessionStorage.setItem(guardKey, '1');
-      setSyncState(`Обновление до сб. ${remoteBuild}...`, 'syncing');
-      if ('caches' in window) {
-        const keys = await caches.keys();
-        await Promise.all(keys.map((k) => caches.delete(k)));
-      }
-      setTimeout(() => window.location.reload(), 400);
+      pendingWebUpdateBuild = remoteBuild;
+      await applyPendingWebUpdateIfSafe(false);
     }
   } catch {
     // Offline or network glitch - ignore silently
@@ -1080,9 +1145,9 @@ if ('serviceWorker' in navigator && window.location.protocol.startsWith('http'))
       if (installingWorker) {
         installingWorker.onstatechange = () => {
           if (installingWorker.state === 'installed' && navigator.serviceWorker.controller) {
-            console.log('Доступна новая версия, автообновление...');
-            setSyncState('Применение обновления программы...', 'syncing');
-            setTimeout(() => window.location.reload(), 600);
+            console.log('Доступна новая версия, автообновление при простое...');
+            pendingWebUpdateBuild = pendingWebUpdateBuild ?? APP_BUILD + 1;
+            applyPendingWebUpdateIfSafe(false);
           }
         };
       }
@@ -1091,11 +1156,19 @@ if ('serviceWorker' in navigator && window.location.protocol.startsWith('http'))
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
-      checkForInstantWebUpdate();
+      if (pendingWebUpdateBuild) {
+        applyPendingWebUpdateIfSafe(true);
+      } else {
+        checkForInstantWebUpdate();
+      }
     }
   });
   window.addEventListener('focus', () => {
-    checkForInstantWebUpdate();
+    if (pendingWebUpdateBuild) {
+      applyPendingWebUpdateIfSafe(true);
+    } else {
+      checkForInstantWebUpdate();
+    }
   });
   setTimeout(() => checkForInstantWebUpdate(), 1500);
 }
